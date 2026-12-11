@@ -69,7 +69,7 @@ object Dns {
         val total = 12 + question.size + if (ip != null) rr else 0
         val msg = ByteArray(total)
         msg[0] = queryDns[0]; msg[1] = queryDns[1]   // 事务 ID
-        msg[2] = 0x81; msg[3] = 0x80                  // QR=1 RD=1 RA=1, rcode=0
+        msg[2] = 0x81.toByte(); msg[3] = 0x80.toByte()  // QR=1 RD=1 RA=1, rcode=0
         msg[4] = 0; msg[5] = 1                        // QDCOUNT=1
         msg[6] = 0; msg[7] = if (ip != null) 1 else 0 // ANCOUNT
         System.arraycopy(question, 0, msg, 12, question.size)

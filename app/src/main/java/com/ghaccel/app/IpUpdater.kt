@@ -80,7 +80,7 @@ object IpUpdater {
         if (result.isNotEmpty()) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             prefs.edit()
-                .putString(KEY_MAP, JSONObject(result).toString())
+                .putString(KEY_MAP, JSONObject(result as Map<Any?, Any?>).toString())
                 .putLong(KEY_TIME, System.currentTimeMillis())
                 .apply()
         }
