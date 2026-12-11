@@ -31,6 +31,7 @@ class GhVpnService : VpnService() {
 
     companion object {
         const val ACTION_STATE = "com.ghaccel.app.VPN_STATE"
+        const val ACTION_STOP = "com.ghaccel.app.VPN_STOP"
         const val EXTRA_RUNNING = "running"
         private const val TAG = "GhVpnService"
         private const val CHANNEL_ID = "accel_vpn"
@@ -43,10 +44,12 @@ class GhVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var readThread: Thread? = null
-    private val pool = Executors.newCachedThreadPool()
+    private var pool: java.util.concurrent.ExecutorService = newPool()
     private val outputLock = Any()
     private val handler = Handler(Looper.getMainLooper())
     private var upstreamDns: InetAddress? = null
+
+    private fun newPool() = Executors.newCachedThreadPool()
 
     private val refreshTask = object : Runnable {
         override fun run() {
@@ -62,12 +65,18 @@ class GhVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopVpn()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startVpn()
         return START_STICKY
     }
 
     override fun onRevoke() {
         stopVpn()
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -177,6 +186,9 @@ class GhVpnService : VpnService() {
         handler.removeCallbacks(refreshTask)
         try { tun?.close() } catch (_: Exception) { }
         tun = null
+        readThread = null
+        try { pool.shutdownNow() } catch (_: Exception) { }
+        pool = newPool()
         stopForeground(true)
         broadcastState()
     }

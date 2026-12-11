@@ -100,8 +100,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopAccelerator() {
-        // stopService -> onDestroy -> stopVpn() 关闭隧道并撤销 VPN
-        stopService(Intent(this, GhVpnService::class.java))
+        // 发送显式 STOP 指令，由服务自身关闭隧道、移除通知并广播状态
+        val stop = Intent(this, GhVpnService::class.java).setAction(GhVpnService.ACTION_STOP)
+        try {
+            startService(stop)
+        } catch (_: Exception) {
+            stopService(Intent(this, GhVpnService::class.java))
+        }
+        toggleBtn.isEnabled = false
         refreshUi()
     }
 
@@ -125,6 +131,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshUi() {
         val running = GhVpnService.isRunning
+        toggleBtn.isEnabled = true
         toggleBtn.text = if (running) "停止加速" else "开启加速"
         statusText.text = if (running) "● 加速运行中 — GitHub 相关域名已接管" else "未运行"
     }
