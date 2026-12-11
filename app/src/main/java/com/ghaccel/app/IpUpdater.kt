@@ -185,7 +185,9 @@ object IpUpdater {
         return results.minByOrNull { it.second!! }?.let { it.first to it.second!! }
     }
 
-    // ---------- DoH ----------    private fun dohResolve(domain: String): String? {
+    // ---------- DoH ----------
+
+    private fun dohResolve(domain: String): String? {
         return try {
             val url = URL("https://dns.alidns.com/resolve?name=$domain&type=A")
             val conn = url.openConnection() as HttpURLConnection
