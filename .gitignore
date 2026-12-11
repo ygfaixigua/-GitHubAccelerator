@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# IDE
+.idea/
+*.iml
+local.properties
+
+# 签名（CI 环境里自动生成，不入库）
+keystore.properties
+release.keystore
+
+# OS
+.DS_Store
+Thumbs.db
