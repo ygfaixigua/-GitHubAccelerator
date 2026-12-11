@@ -3,16 +3,24 @@ package com.ghaccel.app
 import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * GitHub 加速节点（域名 -> IP）管理：
  * 1. 内置兜底静态表；
- * 2. 启动/手动时通过阿里 DoH（https://dns.alidns.com，国内可直连）批量刷新；
- * 3. VPN 运行中对命中 GitHub 后缀但不在缓存里的域名做按需解析并缓存。
+ * 2. 刷新时先 DoH 拿基准 IP，再对候选 IP 池逐个做 TCP 443 测速，选实际最快的；
+ * 3. VPN 运行中对命中 GitHub 后缀但不在缓存里的域名做按需解析+测速并缓存。
  */
 object IpUpdater {
+
+    private val probePool = Executors.newFixedThreadPool(8)
 
     /** 启动时预取的核心域名 */
     val PREFETCH_DOMAINS = listOf(
@@ -60,18 +68,22 @@ object IpUpdater {
     fun lookup(domain: String): String? =
         cache[domain] ?: FALLBACK[domain]
 
-    /** 按需 DoH 解析并写入缓存；失败返回 null */
+    /** 按需解析（DoH + 测速选优）并写入缓存；失败返回 null */
     fun resolveAndCache(domain: String): String? {
-        val ip = dohResolve(domain)
+        val doh = dohResolve(domain)
+        val best = probeBest(domain, doh)
+        val ip = best?.first ?: doh
         if (ip != null) cache[domain] = ip
         return ip
     }
 
-    /** 批量刷新预取域名，返回成功的映射数 */
+    /** 批量刷新预取域名：DoH 拿基准 -> 候选池测速选最快，返回成功的映射数 */
     fun fetchAll(context: Context): Map<String, String> {
         val result = HashMap<String, String>()
         for (d in PREFETCH_DOMAINS) {
-            val ip = dohResolve(d)
+            val doh = dohResolve(d)
+            val best = probeBest(d, doh)
+            val ip = best?.first ?: doh
             if (ip != null) {
                 result[d] = ip
                 cache[d] = ip
@@ -127,8 +139,53 @@ object IpUpdater {
         }
     }
 
-    // ---------- DoH ----------
-    private fun dohResolve(domain: String): String? {
+    // ---------- 候选池 + TCP 测速 ----------
+
+    /** 按域名类别生成候选 IP 池（已知 Fastly / 微软边缘段 + DoH 基准 IP） */
+    private fun candidates(domain: String, dohIp: String?): List<String> {
+        val set = LinkedHashSet<String>()
+        dohIp?.let { set.add(it) }
+        when {
+            domain.endsWith("githubusercontent.com") ->
+                set.addAll(listOf("185.199.108.133", "185.199.109.133", "185.199.110.133", "185.199.111.133"))
+            domain.endsWith("githubassets.com") || domain.endsWith(".github.io") ->
+                set.addAll(listOf("185.199.108.153", "185.199.109.153", "185.199.110.153", "185.199.111.153"))
+            domain == "api.github.com" ->
+                set.addAll(listOf("140.82.112.6", "140.82.113.6", "140.82.114.6", "140.82.116.6", "20.205.243.168"))
+            domain == "codeload.github.com" ->
+                set.addAll(listOf("140.82.112.10", "140.82.113.10", "140.82.114.10", "140.82.116.10"))
+            domain == "github.com" || domain == "gist.github.com" ->
+                set.addAll(listOf(
+                    "140.82.112.3", "140.82.112.4", "140.82.113.3", "140.82.113.4",
+                    "140.82.114.3", "140.82.114.4", "140.82.116.3", "140.82.116.4", "20.205.243.166"))
+        }
+        return set.filter { isValidIp(it) }
+    }
+
+    /** 测试某 IP 的 TCP 443 连接耗时，失败返回 null */
+    private fun probeIp(ip: String, timeoutMs: Int = 900): Long? = try {
+        val addr = InetAddress.getByName(ip)   // 字面量 IP，不触发 DNS
+        val start = System.nanoTime()
+        Socket().use { it.connect(InetSocketAddress(addr, 443), timeoutMs) }
+        (System.nanoTime() - start) / 1_000_000
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 对候选池并发测速，返回 (最快IP, 耗时ms)；全部不通返回 null */
+    private fun probeBest(domain: String, dohIp: String?): Pair<String, Long>? {
+        val cands = candidates(domain, dohIp)
+        if (cands.isEmpty()) return null
+        val futures = cands.map { ip ->
+            probePool.submit(Callable { ip to probeIp(ip) })
+        }
+        val results = futures.mapNotNull { f ->
+            try { f.get(4, TimeUnit.SECONDS) } catch (_: Exception) { null }
+        }.filter { it.second != null }
+        return results.minByOrNull { it.second!! }?.let { it.first to it.second!! }
+    }
+
+    // ---------- DoH ----------    private fun dohResolve(domain: String): String? {
         return try {
             val url = URL("https://dns.alidns.com/resolve?name=$domain&type=A")
             val conn = url.openConnection() as HttpURLConnection

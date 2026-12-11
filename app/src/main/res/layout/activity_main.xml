@@ -78,7 +78,7 @@
             android:layout_marginTop="24dp"
             android:layout_marginBottom="32dp"
             android:lineSpacingExtra="4dp"
-            android:text="原理：通过 VPN 通道接管 DNS 解析，把 github.com 及其子域解析到当前最快的节点 IP，其余流量完全不受影响。节点列表会自动联网更新，无需 root。"
+            android:text="原理：通过 VPN 通道接管 DNS 解析，对一整池候选 IP 实测 TCP 连接耗时并选用最快的节点，其余流量完全不受影响。节点会自动测速更新，无需 root。"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="13sp" />
     </LinearLayout>
